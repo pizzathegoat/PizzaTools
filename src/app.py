@@ -26,6 +26,7 @@ from . import windows_integration
 from . import archive_utils
 from . import steam_utils
 from . import steam_metadata
+from .game_grid import GameGrid
 from . import onlinefix_utils
 from . import patch_utils
 from . import Game_remover
@@ -46,9 +47,11 @@ def _hex_to_rgb(hex_color):
         return (255, 255, 255)
 
 
-class LuaUploader(TkinterDnD.Tk):
+class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
     def __init__(self):
+        windows_integration.enable_dpi_awareness()
         super().__init__()
+        self.TkdndVersion = TkinterDnD._require(self)
 
         try:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PizzaTools.App.V2")
@@ -57,14 +60,11 @@ class LuaUploader(TkinterDnD.Tk):
 
         self.title("Pizza Tools by pizzathegoat , Daniel_99")
 
-        try:
-            scale = self.winfo_fpixels('1i') / 96
-        except Exception:
-            scale = 1.0
-
-        base_w, base_h = 450, 700
-        self.geometry(f"{int(base_w * scale)}x{int(base_h * scale)}")
-        self.minsize(base_w, base_h)
+        self._display_job = None
+        self._display_adapting = False
+        self._display_fit = 1.0
+        self.geometry("450x700")
+        self.minsize(390, 480)
         self.resizable(True, True)
 
         ctk.set_appearance_mode("dark")
@@ -73,13 +73,9 @@ class LuaUploader(TkinterDnD.Tk):
         self._game_metadata_pending = set()
         self._game_metadata_lock = threading.Lock()
         self._game_workers_started = False
-        self._game_ctk_images = {}
+        self._game_metadata_results = queue.Queue()
+        self._game_metadata_loaded = set()
         self._ui_icon_cache = {}
-        self._games_render_after_id = None
-        self._games_render_token = 0
-        self._games_render_items = []
-        self._games_render_index = 0
-        self._games_render_signature = None
         self._games_all_items = []
         self._games_search_after_id = None
         self._current_game_filter_query = ""
@@ -106,6 +102,10 @@ class LuaUploader(TkinterDnD.Tk):
         self.load_images()
         self.init_ui()
         self.apply_theme(self.current_theme)
+        self.after(40, self._drain_game_metadata)
+        self.bind("<Configure>", self._queue_display_fit, add="+")
+        self.after(100, self._fit_to_display)
+        self.uploader_view.bind("<Configure>", self._fit_drop_label, add="+")
 
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -116,6 +116,49 @@ class LuaUploader(TkinterDnD.Tk):
         self.after(4000, self._run_update_check)
 
         self.after(10000, self._poll_steam_status)
+
+    def _queue_display_fit(self, event):
+        if event.widget is self and not self._display_adapting and self._display_job is None:
+            self._display_job = self.after(150, self._fit_to_display)
+
+    def _fit_to_display(self):
+        self._display_job = None
+        if self.is_mini_mode or not self.winfo_exists():
+            return
+        self._display_adapting = True
+        try:
+            left, top, right, bottom = windows_integration.get_work_area(self)
+            width, height = right - left, bottom - top
+            dpi = ctk.ScalingTracker.get_window_dpi_scaling(self)
+            fit = max(0.4, min(1.0, width / (480 * dpi), height / (750 * dpi)))
+            if abs(fit - self._display_fit) > 0.01:
+                self._display_fit = fit
+                ctk.set_widget_scaling(fit)
+                ctk.set_window_scaling(fit)
+                self.update_idletasks()
+            scale = self._get_window_scaling()
+            available_width = max(1, width - 24)
+            available_height = max(1, height - 48)
+            self.minsize(min(390, int(available_width / scale)), min(480, int(available_height / scale)))
+            if self.state() == "normal":
+                window_width = min(self.winfo_width(), available_width)
+                window_height = min(self.winfo_height(), available_height)
+                x = max(left, min(self.winfo_x(), right - window_width - 12))
+                y = max(top, min(self.winfo_y(), bottom - window_height - 36))
+                if window_width != self.winfo_width() or window_height != self.winfo_height():
+                    self.geometry(f"{int(window_width / scale)}x{int(window_height / scale)}{x:+d}{y:+d}")
+                elif x != self.winfo_x() or y != self.winfo_y():
+                    self.geometry(f"{x:+d}{y:+d}")
+            compact = self.winfo_height() / scale < 620
+            self.header_zone.pack_configure(pady=10 if compact else 20)
+            self.logo_label.pack_configure(pady=8 if compact else 15)
+            self.title_label.pack_configure(pady=8 if compact else 15)
+        finally:
+            self._display_adapting = False
+
+    def _fit_drop_label(self, event):
+        scale = self.drop_label._get_widget_scaling()
+        self.drop_label.configure(wraplength=max(100, (event.width - 32) / scale))
 
     def load_config(self):
         self.settings = config.load_settings()
@@ -267,7 +310,7 @@ class LuaUploader(TkinterDnD.Tk):
             button = ctk.CTkButton(
                 self.main_nav, text=label, image=self._get_ui_icon(
                     self.main_nav_icons[label], config.TEXT_COLORS.get(self.current_text_color, "#ffffff"), 16
-                ), compound="left", width=100, height=34, font=(FONT, 11, "bold"),
+                ), compound="left", width=70, height=34, font=(FONT, 11, "bold"),
                 command=lambda destination=label: self.navigate_to(destination)
             )
             button.grid(row=0, column=column, sticky="ew", padx=3)
@@ -302,7 +345,7 @@ class LuaUploader(TkinterDnD.Tk):
                                        font=(FONT, 16, "bold"))
         self.drop_label.pack(expand=True)
 
-        self.games_view = ctk.CTkScrollableFrame(self.content_container, corner_radius=12)
+        self.games_view = ctk.CTkFrame(self.content_container, corner_radius=12)
         for col in range(2):
             self.games_view.grid_columnconfigure(col, weight=1)
         self.games_title = ctk.CTkLabel(self.games_view, text="Your Games", font=(FONT, 20, "bold"))
@@ -331,11 +374,11 @@ class LuaUploader(TkinterDnD.Tk):
             font=(FONT, 11, "bold"), command=self.refresh_games
         )
         self.games_refresh_btn.pack(side="right")
-        self.games_grid = ctk.CTkFrame(self.games_view, fg_color="transparent")
-        self.games_grid.pack(fill="both", expand=True, padx=12, pady=(0, 18))
-        for col in range(2):
-            self.games_grid.grid_columnconfigure(col, weight=1)
-        self._game_card_refs = {}
+        self.games_grid = GameGrid(
+            self.games_view, open_folder=self.open_lua_location,
+            remove_game=self.remove_game_card, request_metadata=self._queue_game_metadata,
+        )
+        self.games_grid.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         self._game_cover_cache_dir = os.path.join(config.CONFIG_DIR, "covers")
 
         self.downloader_view = ctk.CTkFrame(self.content_container, corner_radius=12)
@@ -554,13 +597,14 @@ class LuaUploader(TkinterDnD.Tk):
 
         update_row = ctk.CTkFrame(self.settings_categories['App'], fg_color="transparent")
         update_row.pack(fill="x", padx=25, pady=(0, 20))
+        update_row.grid_columnconfigure(1, weight=1)
 
         self.version_label = ctk.CTkLabel(
             update_row,
             text=f"v{config.APP_VERSION}",
             font=(FONT, 12),
         )
-        self.version_label.pack(side="left", padx=(0, 12))
+        self.version_label.grid(row=0, column=0, padx=(0, 12))
 
         self.check_update_btn = ctk.CTkButton(
             update_row,
@@ -571,7 +615,7 @@ class LuaUploader(TkinterDnD.Tk):
             height=32,
             command=self.manual_update_check,
         )
-        self.check_update_btn.pack(side="left", padx=(0, 10))
+        self.check_update_btn.grid(row=0, column=1, sticky="ew")
 
         self.github_btn = ctk.CTkButton(
             update_row,
@@ -582,7 +626,7 @@ class LuaUploader(TkinterDnD.Tk):
             height=32,
             command=self.open_github,
         )
-        self.github_btn.pack(side="left")
+        self.github_btn.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
 
         self.steam_patch_label = ctk.CTkLabel(self.settings_categories['Steam'], text="BetterSteamTools Patch",
                                               font=(FONT, 13, "bold"))
@@ -812,10 +856,9 @@ class LuaUploader(TkinterDnD.Tk):
         w = popup.winfo_reqwidth()
         h = popup.winfo_reqheight()
 
-        screen_w = self.winfo_screenwidth()
-        screen_h = self.winfo_screenheight()
-        x = min(event.x_root, screen_w - w - 10)
-        y = min(event.y_root, screen_h - h - 10)
+        left, top, right, bottom = windows_integration.get_work_area(self)
+        x = max(left, min(event.x_root, right - w - 10))
+        y = max(top, min(event.y_root, bottom - h - 10))
         popup.geometry(f"{w}x{h}+{x}+{y}")
 
         self.context_popup = popup
@@ -838,7 +881,9 @@ class LuaUploader(TkinterDnD.Tk):
     def toggle_mini_mode(self, event=None):
         try:
             self.close_context_menu()
-
+            if not self.is_mini_mode:
+                self._normal_geometry = self.geometry()
+                self._normal_state = self.state()
             self.withdraw()
 
             if not self.is_mini_mode:
@@ -848,6 +893,8 @@ class LuaUploader(TkinterDnD.Tk):
                 self.overrideredirect(True)
                 self.attributes("-topmost", True)
                 self.attributes("-transparentcolor", config.TRANSPARENT_KEY)
+                self.configure(fg_color=config.TRANSPARENT_KEY)
+                self._mini_overlay_failed = False
 
                 x = self.winfo_x() + 150
                 y = self.winfo_y() + 200
@@ -862,11 +909,9 @@ class LuaUploader(TkinterDnD.Tk):
                 self.attributes("-transparentcolor", "")
                 self.overrideredirect(False)
                 self.attributes("-topmost", False)
-
-                x = self.winfo_x() - 150
-                y = self.winfo_y() - 200
-                self.minsize(450, 700)
-                self.geometry(f"450x700+{x}+{y}")
+                self.configure(fg_color=self.active_theme_colors["bg"])
+                self.minsize(390, 480)
+                self.geometry(self._normal_geometry)
 
                 self.main_frame.pack(fill="both", expand=True)
                 try:
@@ -876,6 +921,10 @@ class LuaUploader(TkinterDnD.Tk):
 
             self.update_idletasks()
             self.deiconify()
+            if not self.is_mini_mode:
+                if self._normal_state == "zoomed":
+                    self.state("zoomed")
+                self._fit_to_display()
         except Exception as e:
             pass
 
@@ -1187,6 +1236,8 @@ class LuaUploader(TkinterDnD.Tk):
             t[key] = color
 
         self.active_theme_colors = t.copy()
+        if not self.is_mini_mode:
+            self.configure(fg_color=t["bg"])
         try:
             self.set_title_bar_color(t["bg"])
         except Exception:
@@ -1207,6 +1258,7 @@ class LuaUploader(TkinterDnD.Tk):
             for page in self.settings_categories.values():
                 page.configure(fg_color=t["card"])
             self.games_view.configure(fg_color=t["card"])
+            self.games_grid.set_theme(t, txt_col)
         except Exception:
             pass
 
@@ -1310,7 +1362,7 @@ class LuaUploader(TkinterDnD.Tk):
 
         logical = config.MINI_LOGO_SIZE[0]
         try:
-            scaling = float(self._get_widget_scaling())
+            scaling = float(self._get_window_scaling())
         except Exception:
             scaling = 1.0
         physical = round(logical * scaling)
@@ -1535,7 +1587,8 @@ class LuaUploader(TkinterDnD.Tk):
 
         view_name, target_view = views[destination]
         for view in (self.uploader_view, self.games_view, self.downloader_view, self.settings_view):
-            view.pack_forget()
+            if view is not target_view:
+                view.pack_forget()
 
         if view_name in {"games", "onlinefix"}:
             self.status_zone.pack_forget()
@@ -1546,7 +1599,8 @@ class LuaUploader(TkinterDnD.Tk):
             if not self.status_zone.winfo_manager():
                 self.status_zone.pack(side="bottom", fill="x", padx=20, pady=(0, 10))
 
-        target_view.pack(fill="both", expand=True, padx=20, pady=(0, 15))
+        if not target_view.winfo_manager():
+            target_view.pack(fill="both", expand=True, padx=20, pady=(0, 15))
         self.current_view = view_name
         self._update_main_navigation(destination)
 
@@ -1646,13 +1700,6 @@ class LuaUploader(TkinterDnD.Tk):
                 name = steam_metadata.get_cached_app_name(appid)
                 if name:
                     self._game_name_cache[appid] = name
-            if not name:
-                refs = self._game_card_refs.get(appid)
-                if refs:
-                    visible_name = refs["name"].cget("text")
-                    if visible_name and not visible_name.startswith("App "):
-                        name = visible_name
-                        self._game_name_cache[appid] = name
             searchable = f"{appid} App {appid} {name or ''}".casefold()
             if not query or query in searchable:
                 games.append(game)
@@ -1660,114 +1707,13 @@ class LuaUploader(TkinterDnD.Tk):
         total = len(all_games)
         count = f"{len(games)} of {total}" if query else str(total)
         self.games_count_label.configure(text=f"{count} game{'s' if total != 1 else ''}")
-        theme_signature = tuple(sorted(self.active_theme_colors.items()))
-        signature = (
-            theme_signature,
-            self.current_text_color,
-            tuple((game["appid"], game["file_path"], game["file_state"]) for game in all_games),
-            query,
-            tuple(game["appid"] for game in games),
-        )
-        if signature == self._games_render_signature and self._games_render_index == len(games):
-            return
-        self._games_render_signature = signature
-        if self._games_render_after_id:
-            try:
-                self.after_cancel(self._games_render_after_id)
-            except Exception:
-                pass
-            self._games_render_after_id = None
-        self._games_render_token += 1
-        self._games_render_items = games
-        self._games_render_index = 0
-        for child in self.games_grid.winfo_children():
-            child.destroy()
-        self._game_card_refs.clear()
-
-        if not games:
-            empty = ctk.CTkFrame(self.games_grid, corner_radius=12, fg_color=self._game_surface_color())
-            empty.grid(row=0, column=0, columnspan=2, sticky="ew", padx=6, pady=8)
-            if query and total:
-                empty_title = "No matching games"
-                empty_text = "Try a different game title or App ID."
-            else:
-                empty_title = "No games in this folder yet"
-                empty_text = "Drop Lua files into the uploader. Files named appid.lua appear here."
-            ctk.CTkLabel(empty, text=empty_title, font=(FONT, 14, "bold")).pack(pady=(20, 5))
-            ctk.CTkLabel(
-                empty, text=empty_text,
-                font=(FONT, 11), wraplength=300, justify="center"
-            ).pack(padx=16, pady=(0, 18))
-            return
-
-        self._render_game_cards_batch(self._games_render_token)
-
-    def _render_game_cards_batch(self, token):
-        if token != self._games_render_token:
-            return
-        start = self._games_render_index
-        end = min(start + 16, len(self._games_render_items))
-        for index in range(start, end):
-            self._create_game_card(index, self._games_render_items[index])
-        self._games_render_index = end
-        if end < len(self._games_render_items):
-            self._games_render_after_id = self.after(
-                1, lambda current_token=token: self._render_game_cards_batch(current_token)
-            )
-        else:
-            self._games_render_after_id = None
-
-    def _create_game_card(self, index, game):
-        appid = game["appid"]
-        card = ctk.CTkFrame(self.games_grid, corner_radius=12, fg_color=self._game_surface_color())
-        card.grid(row=index // 2, column=index % 2, sticky="nsew", padx=6, pady=6)
-        card.grid_columnconfigure(0, weight=1)
-        cover = ctk.CTkLabel(
-            card, text="Loading Steam artwork…", width=176, height=82,
-            corner_radius=8, fg_color="transparent", font=(FONT, 10)
-        )
-        cover.pack(fill="x", padx=10, pady=(10, 8))
-        name = ctk.CTkLabel(card, text=self._game_name_cache.get(appid, f"App {appid}"), font=(FONT, 12, "bold"),
-                            anchor="w", justify="left", wraplength=154, height=34)
-        name.pack(fill="x", padx=10)
-        id_row = ctk.CTkFrame(card, fg_color="transparent")
-        id_row.pack(fill="x", padx=10, pady=(2, 8))
-        ctk.CTkLabel(id_row, text="APP ID", font=(FONT, 9, "bold"),
-                     text_color="#aebbd0").pack(side="left")
-        ctk.CTkLabel(
-            id_row, text=appid, font=(FONT, 10, "bold"),
-            text_color=config.TEXT_COLORS.get(self.current_text_color, "#ffffff")
-        ).pack(side="left", padx=(7, 0))
-        actions = ctk.CTkFrame(card, fg_color="transparent")
-        actions.pack(fill="x", padx=8, pady=(0, 10))
-        actions.grid_columnconfigure(0, weight=1, uniform="game_actions")
-        actions.grid_columnconfigure(1, weight=1, uniform="game_actions")
-        ctk.CTkButton(
-            actions, text="Folder", width=64, height=29, font=(FONT, 9, "bold"),
-            image=self._get_ui_icon("folder-open", "#ffffff", 14), compound="left",
-            command=lambda path=game["file_path"]: self.open_lua_location(path)
-        ).grid(row=0, column=0, sticky="ew", padx=(0, 3))
-        ctk.CTkButton(
-            actions, text="Remove", width=64, height=29, font=(FONT, 9, "bold"),
-            image=self._get_ui_icon("trash-2", "#f87171", 14), compound="left",
-            fg_color="transparent", hover_color="#472a32", text_color="#f87171",
-            border_width=1, border_color="#713543",
-            command=lambda g=game: self.remove_game_card(g)
-        ).grid(row=0, column=1, sticky="ew", padx=(3, 0))
-        self._game_card_refs[appid] = {"name": name, "cover": cover, "file_path": game["file_path"]}
-        cached_image = self._game_ctk_images.get(appid)
-        if cached_image is not None:
-            cover.configure(text="", image=cached_image)
-            cover.image = cached_image
-        self._queue_game_metadata(appid)
-
-    def _game_surface_color(self):
-        colors = getattr(self, "active_theme_colors", config.THEMES.get(self.current_theme, config.THEMES["Dark"]))
-        return colors.get("bg", "#121212")
+        self.games_grid.set_games(games, query)
+        for game in all_games:
+            self._queue_game_metadata(game["appid"])
 
     def _queue_game_metadata(self, appid):
         with self._game_metadata_lock:
-            if appid in self._game_metadata_pending:
+            if appid in self._game_metadata_pending or appid in self._game_metadata_loaded:
                 return
             self._game_metadata_pending.add(appid)
             if not self._game_workers_started:
@@ -1781,6 +1727,8 @@ class LuaUploader(TkinterDnD.Tk):
             appid = self._game_metadata_queue.get()
             try:
                 self._load_game_metadata(appid)
+                with self._game_metadata_lock:
+                    self._game_metadata_loaded.add(appid)
             except Exception:
                 pass
             finally:
@@ -1838,12 +1786,26 @@ class LuaUploader(TkinterDnD.Tk):
                         pass
 
         display_path = thumbnail_path if os.path.isfile(thumbnail_path) else None
-        try:
-            self.after(0, lambda: self._show_game_metadata(appid, title, display_path))
-        except Exception:
-            pass
+        cover_image = None
+        if display_path:
+            try:
+                with Image.open(display_path) as image:
+                    cover_image = image.convert("RGB")
+            except (OSError, ValueError):
+                display_path = None
+        self._game_metadata_results.put((appid, title, display_path, cover_image))
 
-    def _show_game_metadata(self, appid, title, thumbnail_path):
+    def _drain_game_metadata(self):
+        start = time.perf_counter()
+        while time.perf_counter() - start < 0.006:
+            try:
+                appid, title, thumbnail_path, cover_image = self._game_metadata_results.get_nowait()
+            except queue.Empty:
+                break
+            self._show_game_metadata(appid, title, thumbnail_path, cover_image)
+        self.after(40, self._drain_game_metadata)
+
+    def _show_game_metadata(self, appid, title, thumbnail_path, cover_image):
         previous_name = self._game_name_cache.get(appid, "")
         self._game_name_cache[appid] = title
         query = self._current_game_filter_query
@@ -1851,30 +1813,7 @@ class LuaUploader(TkinterDnD.Tk):
         after = f"{appid} App {appid} {title}".casefold()
         if query and (query in before) != (query in after):
             self._schedule_game_search()
-        refs = self._game_card_refs.get(appid)
-        if not refs:
-            return
-        refs["name"].configure(text=title)
-        if thumbnail_path:
-            try:
-                cover_image = self._game_ctk_images.get(appid)
-                if cover_image is None:
-                    with Image.open(thumbnail_path) as image:
-                        image = image.convert("RGB")
-                        cover_image = ctk.CTkImage(
-                            light_image=image.copy(), dark_image=image.copy(), size=(176, 82)
-                        )
-                    self._game_ctk_images[appid] = cover_image
-                refs["cover"].configure(text="", image=cover_image, height=82)
-                refs["cover"].image = cover_image
-            except Exception:
-                refs["cover"].configure(text="Steam artwork unavailable")
-                try:
-                    os.remove(thumbnail_path)
-                except OSError:
-                    pass
-        else:
-            refs["cover"].configure(text="Steam artwork unavailable")
+        self.games_grid.update_metadata(appid, title, thumbnail_path, cover_image)
 
     def open_lua_location(self, file_path):
         if os.path.isfile(file_path):

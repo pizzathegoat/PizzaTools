@@ -22,6 +22,34 @@ class _BitmapInfo(ctypes.Structure):
     ]
 
 
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("monitor", wintypes.RECT),
+                ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+
+def enable_dpi_awareness():
+    try:
+        return ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        try:
+            return ctypes.windll.user32.SetProcessDPIAware()
+        except (AttributeError, OSError):
+            return None
+
+
+def get_work_area(window):
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user.MonitorFromWindow.restype = wintypes.HANDLE
+    user.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_MonitorInfo)]
+    monitor = user.MonitorFromWindow(window.winfo_id(), 2)
+    info = _MonitorInfo()
+    info.size = ctypes.sizeof(info)
+    if user.GetMonitorInfoW(monitor, ctypes.byref(info)):
+        return info.work.left, info.work.top, info.work.right, info.work.bottom
+    return 0, 0, window.winfo_screenwidth(), window.winfo_screenheight()
+
+
 def draw_layered_image(window, image, x, y):
     user = ctypes.WinDLL("user32", use_last_error=True)
     gdi = ctypes.WinDLL("gdi32", use_last_error=True)
@@ -30,7 +58,27 @@ def draw_layered_image(window, image, x, y):
     hwnd = user.GetAncestor(window.winfo_id(), 2)
     user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
     user.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
-    user.SetWindowLongW(hwnd, -20, user.GetWindowLongW(hwnd, -20) | 0x80000)
+    extended_style = user.GetWindowLongW(hwnd, -20)
+    user.SetWindowLongW(hwnd, -20, (extended_style & ~0x20300) | 0x80080)
+    style = user.GetWindowLongW(hwnd, -16)
+    user.SetWindowLongW(hwnd, -16, style & ~0x00C40000)
+    user.GetLayeredWindowAttributes.argtypes = [
+        wintypes.HWND, ctypes.POINTER(wintypes.COLORREF),
+        ctypes.POINTER(wintypes.BYTE), ctypes.POINTER(wintypes.DWORD),
+    ]
+    color, alpha_value, flags = wintypes.COLORREF(), wintypes.BYTE(), wintypes.DWORD()
+    if user.GetLayeredWindowAttributes(hwnd, ctypes.byref(color), ctypes.byref(alpha_value), ctypes.byref(flags)):
+        style = user.GetWindowLongW(hwnd, -20)
+        user.SetWindowLongW(hwnd, -20, style & ~0x80000)
+        user.SetWindowLongW(hwnd, -20, style | 0x80000)
+    try:
+        dwm = ctypes.WinDLL("dwmapi")
+        dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        disabled = ctypes.c_int(1)
+        dwm.DwmSetWindowAttribute(hwnd, 2, ctypes.byref(disabled), ctypes.sizeof(disabled))
+        dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(disabled), ctypes.sizeof(disabled))
+    except (AttributeError, OSError):
+        pass
 
     gdi.CreateCompatibleDC.argtypes = [wintypes.HDC]
     gdi.CreateCompatibleDC.restype = wintypes.HDC

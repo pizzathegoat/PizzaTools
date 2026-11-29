@@ -118,14 +118,13 @@ def get_cached_app_name(appid):
     appid = str(appid).strip()
     if not appid.isdigit():
         return None
-    with _app_lock(appid):
-        with _GUARD:
-            cached = _MEMORY.get(appid)
-        if cached is None:
-            cached = _read_cache(appid)
-            if cached:
-                with _GUARD:
-                    _MEMORY[appid] = dict(cached)
+    with _GUARD:
+        cached = _MEMORY.get(appid)
+    if cached is None:
+        cached = _read_cache(appid)
+        if cached:
+            with _GUARD:
+                _MEMORY[appid] = dict(cached)
     if not cached:
         return None
     name = cached.get("name")

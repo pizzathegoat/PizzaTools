@@ -1,13 +1,11 @@
 import ctypes
 
 from src.app import LuaUploader
+from src.windows_integration import enable_dpi_awareness
 
 
 def main():
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
+    enable_dpi_awareness()
 
     try:
         myappid = 'pizzathegoat.pizzatools.1.0'
