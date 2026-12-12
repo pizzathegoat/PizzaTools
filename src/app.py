@@ -95,6 +95,10 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self._mini_overlay_job = None
         self._mini_overlay_failed = False
         self.tray_icon = None
+        self._tray_events = queue.Queue()
+        self._tray_job = None
+        self._tray_ready = False
+        self._tray_cancel = None
         self._mini_size = config.MINI_LOGO_SIZE[0]
         self.discord = DiscordRPC(config.DISCORD_RPC_CLIENT_ID)
 
@@ -878,7 +882,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
                 pass
             self.context_popup = None
 
-    def toggle_mini_mode(self, event=None):
+    def toggle_mini_mode(self, event=None, *, show=True):
         try:
             self.close_context_menu()
             if not self.is_mini_mode:
@@ -920,8 +924,9 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
                     pass
 
             self.update_idletasks()
-            self.deiconify()
-            if not self.is_mini_mode:
+            if show:
+                self.deiconify()
+            if show and not self.is_mini_mode:
                 if self._normal_state == "zoomed":
                     self.state("zoomed")
                 self._fit_to_display()
@@ -929,9 +934,11 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             pass
 
     def minimize_to_tray(self):
-        self.withdraw()
-
+        self.close_context_menu()
         if self.tray_icon is not None:
+            if self._tray_ready:
+                self.withdraw()
+                self._sync_mini_overlay()
             return
 
         image = self.tray_pil_image
@@ -939,32 +946,99 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             image = Image.new("RGBA", (64, 64), (43, 43, 43, 255))
 
         def on_show(icon, item):
-            icon.stop()
-            self.tray_icon = None
-            self.after(0, self.restore_from_tray)
+            self._tray_events.put((icon, "show"))
 
         def on_quit(icon, item):
-            icon.stop()
-            self.tray_icon = None
-            self.after(0, self.on_close)
+            self._tray_events.put((icon, "quit"))
 
         self.tray_icon = windows_integration.create_tray_icon(image, on_show, on_quit)
 
         if self.tray_icon is None:
-            try:
-                self.overrideredirect(False)
-                self.iconify()
-                self.deiconify()
-            except Exception:
-                pass
-            self.trigger_status_message(
-                "pystray is missing -> pip install pystray", "No Tray"
-            )
+            self._minimize_to_taskbar()
             return
 
-        threading.Thread(target=self.tray_icon.run, daemon=True).start()
+        self._tray_ready = False
+        self._tray_started_at = time.monotonic()
+        self._tray_cancel = threading.Event()
+        threading.Thread(
+            target=self._run_tray_icon,
+            args=(self.tray_icon, self._tray_cancel), daemon=True,
+        ).start()
+        self._tray_job = self.after(50, self._drain_tray_events)
+
+    def _run_tray_icon(self, icon, cancelled):
+        def ready(active_icon):
+            try:
+                if cancelled.is_set():
+                    active_icon.stop()
+                    return
+                active_icon.visible = True
+                if cancelled.is_set():
+                    active_icon.stop()
+                    return
+                self._tray_events.put((icon, "ready"))
+            except Exception:
+                self._tray_events.put((icon, "failed"))
+
+        try:
+            icon.run(setup=ready)
+        except Exception:
+            self._tray_events.put((icon, "failed"))
+        finally:
+            self._tray_events.put((icon, "stopped"))
+
+    def _stop_tray(self):
+        if self._tray_job is not None:
+            self.after_cancel(self._tray_job)
+            self._tray_job = None
+        if self._tray_cancel is not None:
+            self._tray_cancel.set()
+        icon, self.tray_icon = self.tray_icon, None
+        self._tray_ready = False
+        if icon is not None:
+            def stop():
+                try:
+                    icon.stop()
+                except Exception:
+                    pass
+            threading.Thread(target=stop, daemon=True).start()
+
+    def _drain_tray_events(self):
+        self._tray_job = None
+        while True:
+            try:
+                icon, action = self._tray_events.get_nowait()
+            except queue.Empty:
+                break
+            if icon is not self.tray_icon:
+                continue
+            if action == "ready":
+                self._tray_ready = True
+                self.withdraw()
+                self._sync_mini_overlay()
+            elif action == "show":
+                self.restore_from_tray()
+            elif action == "quit":
+                self.on_close()
+                return
+            elif action in ("failed", "stopped"):
+                self._stop_tray()
+                self._minimize_to_taskbar()
+        if self.tray_icon is not None:
+            if not self._tray_ready and time.monotonic() - self._tray_started_at >= 6:
+                self._stop_tray()
+                self._minimize_to_taskbar()
+            else:
+                self._tray_job = self.after(50, self._drain_tray_events)
+
+    def _minimize_to_taskbar(self):
+        if self.is_mini_mode:
+            self.toggle_mini_mode(show=False)
+        self.iconify()
+        self._sync_mini_overlay()
 
     def restore_from_tray(self):
+        self._stop_tray()
         self.deiconify()
         if self.is_mini_mode:
             self.attributes("-topmost", True)
@@ -1155,12 +1229,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             except Exception:
                 pass
 
-        if self.tray_icon is not None:
-            try:
-                self.tray_icon.stop()
-            except Exception:
-                pass
-            self.tray_icon = None
+        self._stop_tray()
 
         self.destroy()
 
@@ -2417,13 +2486,11 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self.trigger_status_message(msg, mini_msg, delay_ms=4500)
 
     def _run_update_check(self):
-        """Automatischer Check beim Start – kein Dialog wenn aktuell (silent=True)."""
         t   = config.THEMES.get(self.current_theme, config.THEMES["Dark"])
         txt = config.TEXT_COLORS.get(self.current_text_color, "#ffffff")
         updater.check_for_update(self, theme=t, text_color=txt, silent=True)
 
     def manual_update_check(self):
-        """Manuell per Button ausgelöst – zeigt auch 'Du bist aktuell' (silent=False)."""
         t   = config.THEMES.get(self.current_theme, config.THEMES["Dark"])
         txt = config.TEXT_COLORS.get(self.current_text_color, "#ffffff")
         updater.check_for_update(self, theme=t, text_color=txt, silent=False)
