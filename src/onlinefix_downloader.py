@@ -1,4 +1,5 @@
 import os
+import json
 import re
 import sys
 from playwright.sync_api import sync_playwright
@@ -60,6 +61,17 @@ def find_download_button(page):
             continue
 
     return None
+
+def save_download(download, downloads_path):
+    final_path = os.path.abspath(os.path.join(downloads_path, os.path.basename(download.suggested_filename)))
+    download.save_as(final_path)
+    if not os.path.isfile(final_path):
+        raise OSError("The downloaded file was not saved.")
+    print(f"[+] Saved successfully to: {final_path}")
+    if "--gui" in sys.argv:
+        print("PIZZATOOLS_DOWNLOAD:" + json.dumps({"path": final_path}), flush=True)
+    return final_path
+
 
 def main():
     for stream in (sys.stdout, sys.stderr):
@@ -327,10 +339,8 @@ def main():
                             fd_page.wait_for_timeout(1000)
 
                         if active_download:
-                            final_path = os.path.join(downloads_path, active_download.suggested_filename)
                             print(f"[+] Auto-download triggered (Bypassed CF): {active_download.suggested_filename}")
-                            active_download.save_as(final_path)
-                            print(f"[+] Saved successfully to: {final_path}")
+                            save_download(active_download, downloads_path)
                         else:
                             print("[+] Searching for download button on hoster...")
                             download_btn = find_download_button(fd_page)
@@ -341,10 +351,8 @@ def main():
                                     download_btn.click(force=True)
 
                                 download = download_info.value
-                                final_path = os.path.join(downloads_path, download.suggested_filename)
                                 print(f"[+] Download: {download.suggested_filename}")
-                                download.save_as(final_path)
-                                print(f"[+] Saved successfully to: {final_path}")
+                                save_download(download, downloads_path)
                             else:
                                 print("[!] No download button found and no auto-download triggered.")
 
@@ -394,10 +402,8 @@ def main():
                                 archive_link.click(force=True)
 
                             download = download_info.value
-                            final_path = os.path.join(downloads_path, download.suggested_filename)
                             print(f"[+] Download active: {download.suggested_filename}")
-                            download.save_as(final_path)
-                            print(f"[+] Saved successfully to: {final_path}")
+                            save_download(download, downloads_path)
                         except Exception as e:
                             print(f"[!] Download failed: {e}")
                     else:

@@ -58,7 +58,7 @@ The **Fixes** tab checks for **Playwright** and a supported browser. It can use 
 python -m playwright install chromium
 ```
 
-Enter a game name and click **Download**. Follow the progress in the log and click **Open Downloads** to find the downloaded archive. To apply a supported fix to an installed game, drop the archive or extracted fix folder onto **Home**.
+Enter a game name and click **Download**. After a successful download, choose **Inject now** to apply the fix using the same import process as drag and drop. **The game must already be installed.** Choose **Not now** to keep the archive in Downloads. You can also click **Open Downloads** and drop the archive or extracted fix folder onto **Home** later.
 
 ![Fixes tab showing browser requirements and download progress](docs/images/fixes-tab.png)
 

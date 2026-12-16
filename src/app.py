@@ -82,6 +82,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self._game_name_cache = {}
         self._onlinefix_process = None
         self._onlinefix_output_queue = queue.Queue()
+        self._onlinefix_downloads = set()
         self._onlinefix_requirements_ready = False
         self._onlinefix_requirements_checking = False
         self._onlinefix_system_chrome = False
@@ -1565,11 +1566,12 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self.onlinefix_log.configure(state="normal")
         self.onlinefix_log.delete("1.0", "end")
         self.onlinefix_log.configure(state="disabled")
+        self._onlinefix_downloads.clear()
         self._append_onlinefix_log(f"Starting search for: {game_name}")
         try:
             creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             process = subprocess.Popen(
-                [sys.executable, "-X", "utf8", "-u", self._onlinefix_downloader_path],
+                [sys.executable, "-X", "utf8", "-u", self._onlinefix_downloader_path, "--gui"],
                 cwd=os.path.dirname(self._onlinefix_downloader_path),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -1603,7 +1605,15 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         try:
             for line in process.stdout:
                 clean = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line).strip()
-                if clean:
+                if clean.startswith("PIZZATOOLS_DOWNLOAD:"):
+                    try:
+                        path = json.loads(clean.partition(":")[2])["path"]
+                        if not isinstance(path, str) or not path:
+                            raise ValueError("Invalid download path")
+                        self._onlinefix_output_queue.put(("download", path))
+                    except (ValueError, KeyError, TypeError):
+                        self._onlinefix_output_queue.put(("line", "Could not read the completed download path."))
+                elif clean:
                     self._onlinefix_output_queue.put(("line", clean))
         except Exception as error:
             self._onlinefix_output_queue.put(("line", f"Output error: {error}"))
@@ -1611,6 +1621,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
 
     def _drain_onlinefix_output(self):
         finished = False
+        downloads = []
         while True:
             try:
                 kind, value = self._onlinefix_output_queue.get_nowait()
@@ -1618,7 +1629,9 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
                 break
             if kind == "line":
                 self._append_onlinefix_log(value)
-            else:
+            elif kind == "download":
+                downloads.append(value)
+            elif kind == "done":
                 finished = True
 
         if finished:
@@ -1633,6 +1646,84 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             self._append_onlinefix_log("Finished. Check the result above.")
         elif self._onlinefix_process is not None:
             self.after(120, self._drain_onlinefix_output)
+
+        for path in downloads:
+            self._offer_onlinefix_injection(path)
+
+    def _offer_onlinefix_injection(self, path):
+        path = os.path.abspath(path)
+        key = os.path.normcase(path)
+        if key in self._onlinefix_downloads:
+            return
+        self._onlinefix_downloads.add(key)
+        if not os.path.isfile(path):
+            self._append_onlinefix_log("The downloaded archive is no longer available.")
+            return
+
+        confirmed = self._confirm_onlinefix_injection(path)
+        if confirmed:
+            if not os.path.isfile(path):
+                self._append_onlinefix_log("The downloaded archive is no longer available.")
+                return
+            self._append_onlinefix_log("Starting Online Fix injection...")
+            self.navigate_to("Home")
+            self._start_file_import([path])
+        else:
+            self._append_onlinefix_log("Injection skipped. The archive is saved in Downloads.")
+
+    def _confirm_onlinefix_injection(self, path):
+        colors = self.active_theme_colors
+        text_color = config.TEXT_COLORS.get(self.current_text_color, "#ffffff")
+        confirmed = False
+        dialog = ctk.CTkToplevel(self)
+        dialog.withdraw()
+        dialog.title("Online Fix downloaded")
+        dialog.transient(self)
+        dialog.resizable(False, False)
+        dialog.configure(fg_color=colors["card"])
+
+        def finish(accepted):
+            nonlocal confirmed
+            confirmed = accepted
+            dialog.destroy()
+
+        dialog.protocol("WM_DELETE_WINDOW", lambda: finish(False))
+        dialog.bind("<Escape>", lambda event: finish(False))
+        body = ctk.CTkFrame(dialog, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=22, pady=20)
+        ctk.CTkLabel(body, text="Inject Online Fix?", font=(FONT, 18, "bold"),
+                     text_color=text_color).pack(anchor="w")
+        name = os.path.basename(path)
+        if len(name) > 85:
+            name = name[:82] + "..."
+        ctk.CTkLabel(body, text=name, font=(FONT, 12), text_color=text_color,
+                     wraplength=330, justify="left").pack(anchor="w", pady=(6, 14))
+        ctk.CTkLabel(body, text="The game must already be installed.", font=(FONT, 13, "bold"),
+                     text_color=text_color, wraplength=330, justify="left").pack(anchor="w")
+        ctk.CTkLabel(body, text="Apply the fix now, or keep the archive in Downloads.",
+                     font=(FONT, 12), text_color=text_color, wraplength=330,
+                     justify="left").pack(anchor="w", pady=(6, 18))
+        actions = ctk.CTkFrame(body, fg_color="transparent")
+        actions.pack(fill="x")
+        ctk.CTkButton(actions, text="Inject now", width=115, height=32, text_color=text_color,
+                      fg_color=colors["btn"], hover_color=colors["btn_hover"],
+                      command=lambda: finish(True)).pack(side="right")
+        cancel = ctk.CTkButton(actions, text="Not now", width=95, height=32, text_color=text_color,
+                              fg_color="transparent", border_width=1, border_color=colors["accent"],
+                              hover_color=colors["accent"], command=lambda: finish(False))
+        cancel.pack(side="right", padx=(0, 8))
+        dialog.update_idletasks()
+        width, height = dialog.winfo_reqwidth(), dialog.winfo_reqheight()
+        left, top, right, bottom = windows_integration.get_work_area(self)
+        x = max(left, min(self.winfo_rootx() + (self.winfo_width() - width) // 2, right - width))
+        y = max(top, min(self.winfo_rooty() + (self.winfo_height() - height) // 2, bottom - height - 32))
+        dialog.geometry(f"+{x}+{y}")
+        dialog.deiconify()
+        dialog.wait_visibility()
+        dialog.grab_set()
+        cancel.focus_set()
+        self.wait_window(dialog)
+        return confirmed
 
     def _open_downloads_folder(self):
         downloads_path = os.path.join(os.path.expanduser("~"), "Downloads")
@@ -1927,12 +2018,9 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             self.reset_timer = self.after(delay_ms, self.reset_status)
 
     def handle_drop(self, event):
-        raw_data = event.data
-        if raw_data.startswith('{'):
-            files = [f.strip('{}') for f in raw_data.split('} {')]
-        else:
-            files = raw_data.split()
+        self._start_file_import(list(self.tk.splitlist(event.data)))
 
+    def _start_file_import(self, files):
         total_files = len(files)
         if total_files == 0:
             return
