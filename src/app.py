@@ -96,6 +96,8 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self._mini_overlay_job = None
         self._mini_overlay_failed = False
         self.tray_icon = None
+        self._context_close_job = None
+        self._closing = False
         self._tray_events = queue.Queue()
         self._tray_job = None
         self._tray_ready = False
@@ -867,21 +869,42 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         popup.geometry(f"{w}x{h}+{x}+{y}")
 
         self.context_popup = popup
-        popup.bind("<FocusOut>", lambda e: self.close_context_menu())
+        popup.bind("<FocusOut>", lambda event: self._schedule_context_menu_close(popup))
         popup.focus_force()
 
     def _run_context_action(self, popup, command):
+        if popup is not getattr(self, "context_popup", None):
+            return
         self.close_context_menu()
-        command()
+        self.after_idle(command)
+
+    def _schedule_context_menu_close(self, popup):
+        if popup is not getattr(self, "context_popup", None):
+            return
+        if self._context_close_job is not None:
+            self.after_cancel(self._context_close_job)
+        self._context_close_job = self.after(150, lambda: self._close_context_if_unfocused(popup))
+
+    def _close_context_if_unfocused(self, popup):
+        self._context_close_job = None
+        if popup is not getattr(self, "context_popup", None):
+            return
+        focused = self.focus_get()
+        if focused is not None and focused.winfo_toplevel() is popup:
+            return
+        self.close_context_menu()
 
     def close_context_menu(self):
+        if self._context_close_job is not None:
+            self.after_cancel(self._context_close_job)
+            self._context_close_job = None
         popup = getattr(self, "context_popup", None)
+        self.context_popup = None
         if popup is not None:
             try:
                 popup.destroy()
             except Exception:
                 pass
-            self.context_popup = None
 
     def toggle_mini_mode(self, event=None, *, show=True):
         try:
@@ -1222,8 +1245,11 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self.exit_app()
 
     def exit_app(self):
+        if self._closing:
+            return
+        self._closing = True
         self.close_context_menu()
-        self.stop_discord_rpc()
+        threading.Thread(target=self.stop_discord_rpc, daemon=True).start()
         if self._onlinefix_process is not None:
             try:
                 self._onlinefix_process.terminate()
@@ -1232,6 +1258,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
 
         self._stop_tray()
 
+        self.quit()
         self.destroy()
 
     def set_title_bar_color(self, hex_color):
@@ -1678,6 +1705,13 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         dialog = ctk.CTkToplevel(self)
         dialog.withdraw()
         dialog.title("Online Fix downloaded")
+        def apply_icon():
+            try:
+                dialog.iconbitmap(config.APP_ICON)
+            except tk.TclError:
+                pass
+        apply_icon()
+        dialog.after(250, apply_icon)
         dialog.transient(self)
         dialog.resizable(False, False)
         dialog.configure(fg_color=colors["card"])
