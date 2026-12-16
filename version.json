@@ -1,5 +1,5 @@
 {
-    "version": "1.0.6",
-    "changelog": "- Fixed Run in Background.\n- Removed remaining code comments.",
-    "download_url": "https://github.com/pizzathegoat/PizzaTools/releases/download/v1.0.6/Pizza_Tools.zip"
+    "version": "1.0.7",
+    "changelog": "- Added an injection prompt after Online Fix downloads (game must be installed).",
+    "download_url": "https://github.com/pizzathegoat/PizzaTools/releases/download/v1.0.7/Pizza_Tools.zip"
 }
