@@ -23,7 +23,7 @@ DISCORD_LINK = "https://discord.gg/aWGNxsf6Dd"
 REG_APP_NAME = "PizzaTools"
 DISCORD_RPC_CLIENT_ID = "1522551537661120593"
 
-APP_VERSION         = "1.0.9"
+APP_VERSION         = "1.0.10"
 GITHUB_LINK         = "https://github.com/pizzathegoat/PizzaTools"
 GITHUB_RELEASE_API_URL = "https://api.github.com/repos/pizzathegoat/PizzaTools/releases/latest"
 GITHUB_RELEASES_URL = "https://github.com/pizzathegoat/PizzaTools/releases/latest"
@@ -52,6 +52,7 @@ DEFAULT_SETTINGS = {
     "discord_rpc": False,
     "delete_zip_after_extract": False,
     "delete_rar_after_patch": False,
+    "onlinefix_download_action": "ask",
     "steam_path": "",
     "glow_color": "auto",
     "custom_colors": {
@@ -84,6 +85,7 @@ TRANSPARENT_KEY = "#000001"
 
 def load_settings():
     settings = DEFAULT_SETTINGS.copy()
+    saved_data = {}
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r") as f:
@@ -91,6 +93,11 @@ def load_settings():
                 settings.update(saved_data)
         except Exception:
             pass
+    if "onlinefix_download_action" not in saved_data:
+        settings["onlinefix_download_action"] = "inject" if saved_data.get("onlinefix_auto_inject", False) else "ask"
+    if settings.get("onlinefix_download_action") not in {"ask", "inject", "download"}:
+        settings["onlinefix_download_action"] = "ask"
+    settings.pop("onlinefix_auto_inject", None)
     return settings
 
 

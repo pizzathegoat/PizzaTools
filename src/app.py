@@ -15,7 +15,7 @@ import queue
 import time
 
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, ttk
 import customtkinter as ctk
 from tkinterdnd2 import DND_FILES, TkinterDnD
 from PIL import Image, ImageDraw, ImageTk, ImageOps
@@ -262,7 +262,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
 
         icon_path = config.resource_path("Pictures", "icons", f"{icon_name}.png")
         try:
-            if icon_name in {"trash-2", "download", "search"}:
+            if icon_name in {"trash-2", "download", "search", "chevron-up", "chevron-down"}:
                 source = Image.new("RGBA", (96, 96), (255, 255, 255, 0))
                 draw = ImageDraw.Draw(source)
                 stroke = 8
@@ -276,9 +276,13 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
                     draw.line((48, 12, 48, 56), fill="white", width=stroke)
                     draw.line((28, 40, 48, 60, 68, 40), fill="white", width=stroke, joint="curve")
                     draw.line((16, 64, 16, 80, 80, 80, 80, 64), fill="white", width=stroke, joint="curve")
-                else:
+                elif icon_name == "search":
                     draw.ellipse((16, 12, 62, 58), outline="white", width=stroke)
                     draw.line((54, 54, 80, 80), fill="white", width=stroke)
+                elif icon_name == "chevron-up":
+                    draw.line((18, 60, 48, 30, 78, 60), fill="white", width=stroke, joint="curve")
+                else:
+                    draw.line((18, 36, 48, 66, 78, 36), fill="white", width=stroke, joint="curve")
             else:
                 source = Image.open(icon_path).convert("RGBA")
             tinted = Image.new("RGBA", source.size, _hex_to_rgb(color) + (0,))
@@ -397,7 +401,29 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             self.downloader_view, text="Search for a game and save its fix to Downloads.",
             font=(FONT, 10), anchor="w"
         )
-        self.onlinefix_subtitle.pack(anchor="w", padx=16, pady=(0, 10))
+        self.onlinefix_subtitle.pack(anchor="w", padx=16, pady=(0, 8))
+        self.onlinefix_brand_row = ctk.CTkFrame(self.downloader_view, fg_color="transparent")
+        self.onlinefix_brand_row.place(relx=1.0, x=-14, y=9, anchor="ne")
+        pizza_logo_data = image_utils.load_pil_image(config.LOGO_FILENAME).convert("RGBA")
+        onlinefix_logo_data = image_utils.load_pil_image(
+            config.resource_path("Pictures", "onlinefix_logo.png")
+        ).convert("RGBA")
+        self.onlinefix_pizza_logo = ctk.CTkImage(
+            light_image=pizza_logo_data, dark_image=pizza_logo_data, size=(38, 38)
+        )
+        self.onlinefix_site_logo = ctk.CTkImage(
+            light_image=onlinefix_logo_data, dark_image=onlinefix_logo_data, size=(38, 38)
+        )
+        ctk.CTkLabel(self.onlinefix_brand_row, text="", image=self.onlinefix_pizza_logo).pack(
+            side="left", padx=(0, 8)
+        )
+        self.onlinefix_brand_separator = ctk.CTkLabel(
+            self.onlinefix_brand_row, text="×", font=(FONT, 18, "bold")
+        )
+        self.onlinefix_brand_separator.pack(side="left", padx=8)
+        ctk.CTkLabel(self.onlinefix_brand_row, text="", image=self.onlinefix_site_logo).pack(
+            side="left", padx=(8, 0)
+        )
 
         self.onlinefix_requirements_panel = ctk.CTkFrame(self.downloader_view, corner_radius=10)
         self.onlinefix_requirements_panel.pack(fill="x", padx=14, pady=(0, 12))
@@ -411,6 +437,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             font=(FONT, 9), anchor="w", justify="left", wraplength=340
         )
         self.onlinefix_requirements_help.pack(fill="x", padx=12, pady=(0, 9))
+        self.onlinefix_requirements_panel.pack_forget()
 
         self.onlinefix_input_label = ctk.CTkLabel(
             self.downloader_view, text="GAME NAME", font=(FONT, 9, "bold"), anchor="w"
@@ -434,19 +461,115 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self.onlinefix_progress = ctk.CTkProgressBar(self.downloader_view, height=5, corner_radius=0)
         self.onlinefix_progress.pack(fill="x", padx=16, pady=(0, 8))
         self.onlinefix_progress.set(0)
+        self.onlinefix_content_area = ctk.CTkFrame(self.downloader_view, fg_color="transparent")
+        self.onlinefix_content_area.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        self.onlinefix_canvas = tk.Canvas(
+            self.onlinefix_content_area, bg=config.THEMES.get(self.current_theme, config.THEMES["Dark"])["bg"],
+            highlightthickness=0, borderwidth=0
+        )
+        self.onlinefix_scrollbar = ctk.CTkScrollbar(
+            self.onlinefix_content_area, orientation="vertical", command=self.onlinefix_canvas.yview, width=12
+        )
+        self.onlinefix_scrollbar.pack(side="right", fill="y")
+        self.onlinefix_canvas.pack(side="left", fill="both", expand=True)
+        self.onlinefix_canvas.configure(yscrollcommand=self.onlinefix_scrollbar.set)
+        self.onlinefix_content_inner = ctk.CTkFrame(self.onlinefix_canvas, fg_color="transparent")
+        self.onlinefix_content_window = self.onlinefix_canvas.create_window(
+            (0, 0), window=self.onlinefix_content_inner, anchor="nw"
+        )
+        self.onlinefix_content_inner.bind(
+            "<Configure>", lambda _event: self.onlinefix_canvas.configure(
+                scrollregion=self.onlinefix_canvas.bbox("all")
+            )
+        )
+        self.onlinefix_canvas.bind(
+            "<Configure>", lambda event: self.onlinefix_canvas.itemconfigure(
+                self.onlinefix_content_window, width=event.width
+            )
+        )
+        self.onlinefix_activity_panel = ctk.CTkFrame(self.onlinefix_content_inner, fg_color="transparent")
+        self.onlinefix_activity_panel.pack(fill="x", pady=(0, 10))
         self.onlinefix_log = ctk.CTkTextbox(
-            self.downloader_view, height=155, corner_radius=9, font=("Consolas", 13),
+            self.onlinefix_activity_panel, height=155, corner_radius=9, font=("Consolas", 13),
             wrap="word", spacing2=2, spacing3=1,
         )
-        self.onlinefix_log.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        self.onlinefix_log.pack(fill="x")
         self.onlinefix_log.configure(state="disabled")
         self.onlinefix_downloads_btn = ctk.CTkButton(
-            self.downloader_view, text="Open Downloads", width=125, height=29,
+            self.onlinefix_activity_panel, text="Open Downloads", width=125, height=29,
             font=(FONT, 9, "bold"), image=self._get_ui_icon("folder-open", "#ffffff", 14),
             compound="left", command=self._open_downloads_folder
         )
-        self.onlinefix_downloads_btn.pack(anchor="e", padx=14, pady=(0, 12))
-
+        self.onlinefix_downloads_btn.pack(anchor="e", pady=(8, 0))
+        archive_theme = config.THEMES.get(self.current_theme, config.THEMES["Dark"])
+        self.onlinefix_archive_section = ctk.CTkFrame(
+            self.onlinefix_content_inner, fg_color=archive_theme["card"], corner_radius=10,
+            border_width=1, border_color=archive_theme["accent"]
+        )
+        self.onlinefix_archive_section.pack(fill="x", pady=(14, 12))
+        self.onlinefix_archive_header = ctk.CTkFrame(self.onlinefix_archive_section, fg_color="transparent")
+        self.onlinefix_archive_header.pack(fill="x", padx=10, pady=(8, 7))
+        self.onlinefix_archive_title = ctk.CTkLabel(
+            self.onlinefix_archive_header, text="Downloaded Online Fixes", font=(FONT, 13, "bold"), anchor="w"
+        )
+        self.onlinefix_archive_title.pack(side="left")
+        self.onlinefix_archive_count = ctk.CTkLabel(
+            self.onlinefix_archive_header, text="(0)", font=(FONT, 10), anchor="w", text_color="#aebbd0"
+        )
+        self.onlinefix_archive_count.pack(side="left", padx=(8, 0))
+        self.onlinefix_archive_hint = ctk.CTkLabel(
+            self.onlinefix_archive_header, text="Scroll down", font=(FONT, 9),
+            anchor="e", text_color="#aebbd0"
+        )
+        self.onlinefix_archive_hint.pack(side="right", padx=(8, 0))
+        self.onlinefix_archive_refresh_btn = ctk.CTkButton(
+            self.onlinefix_archive_header, text="", width=28, height=25,
+            image=self._get_ui_icon("refresh-cw", "#ffffff", 13), command=self._refresh_onlinefix_archives
+        )
+        self.onlinefix_archive_refresh_btn.pack(side="right")
+        self.onlinefix_archive_body = ctk.CTkFrame(self.onlinefix_archive_section, fg_color="transparent")
+        self.onlinefix_archive_body.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.onlinefix_archive_tree = ttk.Treeview(
+            self.onlinefix_archive_body, columns=("name", "size", "modified"), show="headings", height=4,
+            selectmode="browse"
+        )
+        self.onlinefix_archive_tree.heading("name", text="File")
+        self.onlinefix_archive_tree.heading("size", text="Size")
+        self.onlinefix_archive_tree.heading("modified", text="Modified")
+        self.onlinefix_archive_tree.column("name", anchor="w", width=260, minwidth=120, stretch=True)
+        self.onlinefix_archive_tree.column("size", anchor="e", width=70, minwidth=55, stretch=False)
+        self.onlinefix_archive_tree.column("modified", anchor="e", width=105, minwidth=85, stretch=False)
+        self.onlinefix_archive_body.grid_columnconfigure(0, weight=1)
+        self.onlinefix_archive_body.grid_rowconfigure(0, weight=1)
+        self.onlinefix_archive_tree.grid(row=0, column=0, sticky="nsew")
+        self.onlinefix_archive_controls = ctk.CTkFrame(self.onlinefix_archive_body, fg_color="transparent")
+        self.onlinefix_archive_up_btn = ctk.CTkButton(
+            self.onlinefix_archive_controls, text="", width=27, height=27,
+            image=self._get_ui_icon("chevron-up", "#ffffff", 15), command=self._scroll_onlinefix_list_up
+        )
+        self.onlinefix_archive_up_btn.pack(side="top", pady=(1, 3))
+        self.onlinefix_archive_down_btn = ctk.CTkButton(
+            self.onlinefix_archive_controls, text="", width=27, height=27,
+            image=self._get_ui_icon("chevron-down", "#ffffff", 15), command=self._scroll_onlinefix_list_down
+        )
+        self.onlinefix_archive_down_btn.pack(side="top")
+        self.onlinefix_archive_controls.grid(row=0, column=1, sticky="ns", padx=(6, 0))
+        self.onlinefix_archive_controls.grid_remove()
+        self.onlinefix_archive_tree.bind("<Double-1>", lambda _event: self._inject_selected_onlinefix_archive())
+        self.onlinefix_archive_actions = ctk.CTkFrame(self.onlinefix_archive_section, fg_color="transparent")
+        self.onlinefix_archive_actions.pack(fill="x", padx=10, pady=(0, 9))
+        self.onlinefix_archive_delete_btn = ctk.CTkButton(
+            self.onlinefix_archive_actions, text="Delete", width=90, height=28,
+            image=self._get_ui_icon("trash-2", "#ff777f", 14), compound="left",
+            fg_color="transparent", hover_color="#5a2930", command=self._delete_selected_onlinefix_archive
+        )
+        self.onlinefix_archive_delete_btn.pack(side="right")
+        self.onlinefix_archive_inject_btn = ctk.CTkButton(
+            self.onlinefix_archive_actions, text="Inject", width=90, height=28,
+            image=self._get_ui_icon("download", "#ffffff", 14), compound="left",
+            command=self._inject_selected_onlinefix_archive
+        )
+        self.onlinefix_archive_inject_btn.pack(side="right", padx=(0, 6))
         self.settings_view = ctk.CTkFrame(self.content_container, corner_radius=12)
         self.settings_category_bar = ctk.CTkFrame(self.settings_view, fg_color="transparent")
         self.settings_category_bar.pack(fill="x", padx=12, pady=(12, 8))
@@ -593,11 +716,30 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self.discord_rpc_label.pack(anchor="w", padx=25, pady=(0, 5))
         self.discord_rpc_switch = ctk.CTkSwitch(self.settings_categories['App'], text="Show activity on Discord profile",
                                                 font=(FONT, 12), command=self.toggle_discord_rpc)
-        self.discord_rpc_switch.pack(anchor="w", padx=25, pady=(0, 25))
+        self.discord_rpc_switch.pack(anchor="w", padx=25, pady=(0, 15))
 
         if self.settings.get("discord_rpc", False):
             self.discord_rpc_switch.select()
 
+        self.onlinefix_auto_inject_label = ctk.CTkLabel(
+            self.settings_categories['App'], text="After downloading an Online Fix", font=(FONT, 13, "bold")
+        )
+        self.onlinefix_auto_inject_label.pack(anchor="w", padx=25, pady=(5, 5))
+        self.onlinefix_download_action = ctk.CTkSegmentedButton(
+            self.settings_categories['App'], values=["Ask me", "Auto-inject", "Download only"],
+            command=self.set_onlinefix_download_action
+        )
+        action_theme = config.THEMES.get(self.current_theme, config.THEMES["Dark"])
+        self.onlinefix_download_action.configure(
+            fg_color=action_theme["card"], selected_color=action_theme["btn"],
+            selected_hover_color=action_theme["btn_hover"], unselected_color=action_theme["card"],
+            unselected_hover_color=action_theme["accent"],
+            text_color=config.TEXT_COLORS.get(self.current_text_color, "#ffffff")
+        )
+        self.onlinefix_download_action.pack(anchor="w", padx=25, pady=(0, 15))
+        self.onlinefix_download_action.set({
+            "ask": "Ask me", "inject": "Auto-inject", "download": "Download only"
+        }.get(self.settings.get("onlinefix_download_action", "ask"), "Ask me"))
 
         self.update_label = ctk.CTkLabel(self.settings_categories['App'], text="App Version", font=(FONT, 13, "bold"))
         self.update_label.pack(anchor="w", padx=25, pady=(5, 5))
@@ -699,6 +841,30 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self.mini_status.dnd_bind('<<Drop>>', self.handle_drop)
         for event in ("<Map>", "<Unmap>", "<Configure>"):
             self.bind(event, self._queue_mini_overlay, add="+")
+        self._bind_onlinefix_mousewheel(self.onlinefix_content_area)
+
+    def _bind_onlinefix_mousewheel(self, widget):
+        widget.bind("<MouseWheel>", self._scroll_onlinefix_mousewheel, add="+")
+        widget.bind("<Button-4>", self._scroll_onlinefix_mousewheel, add="+")
+        widget.bind("<Button-5>", self._scroll_onlinefix_mousewheel, add="+")
+        for child in widget.winfo_children():
+            self._bind_onlinefix_mousewheel(child)
+
+    def _scroll_onlinefix_mousewheel(self, event):
+        if getattr(event, "num", None) == 4:
+            direction = -1
+            steps = 3
+        elif getattr(event, "num", None) == 5:
+            direction = 1
+            steps = 3
+        else:
+            delta = getattr(event, "delta", 0)
+            if not delta:
+                return "break"
+            direction = -1 if delta > 0 else 1
+            steps = max(1, abs(delta) // 120) * 3
+        self.onlinefix_canvas.yview_scroll(direction * steps, "units")
+        return "break"
 
     def _apply_custom_theme_color(self):
         hex_color = self.custom_color_entry.get().strip()
@@ -765,6 +931,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             pass
 
     def start_move(self, event):
+        self.close_context_menu()
         self.x_click = event.x_root - self.winfo_x()
         self.y_click = event.y_root - self.winfo_y()
 
@@ -828,6 +995,9 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self.close_context_menu()
 
         t = config.THEMES.get(self.current_theme, config.THEMES["Dark"])
+        text_color = config.TEXT_COLORS.get(self.current_text_color, "#d3d8e1")
+        icon_color = "#a0a9b8"
+        exit_color = "#ce7378"
 
         popup = tk.Toplevel(self)
         popup.overrideredirect(True)
@@ -838,26 +1008,30 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         except Exception:
             pass
 
-        card = ctk.CTkFrame(popup, corner_radius=10, fg_color=t["card"],
+        card = ctk.CTkFrame(popup, width=200, height=200, corner_radius=8, fg_color=t["card"],
                             border_width=1, border_color=t["accent"])
         card.pack(padx=1, pady=1)
+        card.pack_propagate(False)
 
-        def make_item(label_text, command, is_last=False):
+        def make_item(label_text, command, icon_kind, is_last=False):
+            item_color = exit_color if is_last else text_color
+            icon_color_for_item = exit_color if is_last else icon_color
             item = ctk.CTkButton(
-                card, text=label_text, anchor="w", corner_radius=6,
+                card, text=label_text, image=self._make_context_icon(icon_kind, icon_color_for_item),
+                compound="left", anchor="w", corner_radius=5,
                 fg_color="transparent", hover_color=t["accent"],
-                text_color=config.TEXT_COLORS.get(self.current_text_color, "#ffffff"),
-                font=(FONT, 12), height=32, width=190,
+                text_color=item_color, font=(FONT, 12), height=30, width=190,
+                border_spacing=8,
                 command=lambda: self._run_context_action(popup, command)
             )
-            item.pack(fill="x", padx=6, pady=(6 if not is_last else 3, 3 if not is_last else 6))
+            item.pack(fill="x", padx=4, pady=1)
             return item
 
-        make_item("Switch to App", self.toggle_mini_mode)
-        make_item("Run in Background", self.minimize_to_tray)
-        make_item(f"{self._steam_action_label_text()}", self.handle_steam_action)
-        make_item("Close Steam", self.handle_close_steam)
-        make_item("Exit App", self.exit_app, is_last=True)
+        make_item("Switch to App", self.toggle_mini_mode, "app")
+        make_item("Run in Background", self.minimize_to_tray, "tray")
+        make_item(self._steam_action_label_text(), self.handle_steam_action, "steam_restart")
+        make_item("Close Steam", self.handle_close_steam, "steam_close")
+        make_item("Exit App", self.exit_app, "exit", is_last=True)
 
         popup.update_idletasks()
         w = popup.winfo_reqwidth()
@@ -871,6 +1045,33 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self.context_popup = popup
         popup.bind("<FocusOut>", lambda event: self._schedule_context_menu_close(popup))
         popup.focus_force()
+
+    def _make_context_icon(self, kind, color):
+        scale = 4
+        width, height = 24, 24
+        image = Image.new("RGBA", (width * scale, height * scale), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        stroke = 2 * scale
+        line = lambda points: draw.line([(x * scale, y * scale) for x, y in points], fill=color, width=stroke, joint="curve")
+        if kind == "app":
+            draw.rounded_rectangle((4 * scale, 3 * scale, 20 * scale, 21 * scale), radius=2 * scale, outline=color, width=stroke)
+            line([(5, 7), (19, 7)])
+        elif kind == "tray":
+            line([(4, 13), (4, 20), (20, 20), (20, 13)])
+            line([(12, 3), (12, 14)])
+            line([(8, 10), (12, 14), (16, 10)])
+        elif kind in {"steam_restart", "steam_close"}:
+            steam_path = config.resource_path("Pictures", "icons", "steam.png")
+            logo = Image.open(steam_path).convert("RGBA")
+            alpha = logo.getchannel("A")
+            logo = Image.new("RGBA", logo.size, color)
+            logo.putalpha(alpha)
+            logo = logo.resize((20 * scale, 20 * scale), Image.Resampling.LANCZOS)
+            image.alpha_composite(logo, (2 * scale, 2 * scale))
+        elif kind == "exit":
+            line([(7, 7), (17, 17)])
+            line([(17, 7), (7, 17)])
+        return ctk.CTkImage(light_image=image, dark_image=image, size=(20, 20))
 
     def _run_context_action(self, popup, command):
         if popup is not getattr(self, "context_popup", None):
@@ -1390,6 +1591,15 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             self.discord_rpc_switch.configure(text_color=txt_col, progress_color=t["btn"])
             self.zip_cleanup_switch.configure(text_color=txt_col, progress_color=t["btn"])
             self.rar_cleanup_switch.configure(text_color=txt_col, progress_color=t["btn"])
+            self.onlinefix_auto_inject_label.configure(text_color=txt_col)
+        except Exception:
+            pass
+
+        try:
+            self.onlinefix_download_action.configure(
+                fg_color=t["card"], selected_color=t["btn"], selected_hover_color=t["btn_hover"],
+                unselected_color=t["card"], unselected_hover_color=t["accent"], text_color=txt_col
+            )
         except Exception:
             pass
 
@@ -1426,9 +1636,48 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             self.onlinefix_log.configure(
                 text_color=txt_col, fg_color=t["bg"], border_color=t["accent"]
             )
+            self.onlinefix_content_area.configure(fg_color="transparent")
+            self.onlinefix_canvas.configure(bg=t["bg"])
+            self.onlinefix_scrollbar.configure(
+                fg_color=t["bg"], button_color=t["accent"], button_hover_color=t["btn"]
+            )
+            self.onlinefix_archive_section.configure(fg_color=t["card"], border_color=t["accent"])
+            archive_style = ttk.Style(self)
+            archive_style.theme_use("clam")
+            archive_style.layout("Pizza.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+            archive_style.configure(
+                "Pizza.Treeview", background=t["bg"], fieldbackground=t["bg"], foreground=txt_col,
+                borderwidth=0, bordercolor=t["bg"], lightcolor=t["bg"], darkcolor=t["bg"],
+                relief="flat", rowheight=27, font=(FONT, 10)
+            )
+            archive_style.configure(
+                "Pizza.Treeview.Heading", background=t["card"], foreground=txt_col,
+                borderwidth=0, bordercolor=t["card"], lightcolor=t["card"], darkcolor=t["card"],
+                relief="flat", font=(FONT, 9, "bold")
+            )
+            archive_style.map(
+                "Pizza.Treeview", background=[("selected", t["btn"])], foreground=[("selected", txt_col)]
+            )
+            archive_style.map("Pizza.Treeview.Heading", background=[("active", t["accent"])])
+            self.onlinefix_archive_tree.configure(style="Pizza.Treeview", takefocus=0)
+            self.onlinefix_archive_controls.configure(fg_color="transparent")
+            for arrow_button in (self.onlinefix_archive_up_btn, self.onlinefix_archive_down_btn):
+                arrow_button.configure(
+                    fg_color=t["bg"], hover_color=t["accent"], text_color=txt_col,
+                    image=self._get_ui_icon(
+                        "chevron-up" if arrow_button is self.onlinefix_archive_up_btn else "chevron-down",
+                        txt_col, 15
+                    )
+                )
+            self.onlinefix_archive_inject_btn.configure(
+                fg_color=t["btn"], hover_color=t["btn_hover"], text_color=txt_col
+            )
+            self.onlinefix_archive_delete_btn.configure(text_color=txt_col)
+            self._refresh_onlinefix_archives()
             self.onlinefix_progress.configure(progress_color=t["btn"], fg_color=t["bg"])
             self.onlinefix_title.configure(text_color=txt_col)
             self.onlinefix_subtitle.configure(text_color="#aebbd0")
+            self.onlinefix_brand_separator.configure(text_color=txt_col)
             self.onlinefix_requirements_label.configure(text_color=txt_col)
             self.onlinefix_requirements_help.configure(text_color="#aebbd0")
             self.onlinefix_input_label.configure(text_color="#aebbd0")
@@ -1554,6 +1803,10 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self._onlinefix_requirements_checking = False
         self._onlinefix_requirements_ready = not issues
         if issues:
+            if not self.onlinefix_requirements_panel.winfo_manager():
+                self.onlinefix_requirements_panel.pack(
+                    fill="x", padx=14, pady=(0, 12), before=self.onlinefix_input_label
+                )
             self.onlinefix_requirements_label.configure(
                 text="Requirements missing · Downloader disabled", text_color="#fbbf24"
             )
@@ -1565,14 +1818,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             self.onlinefix_requirements_help.configure(text=help_text)
             self.onlinefix_start_btn.configure(state="disabled")
         else:
-            self.onlinefix_requirements_label.configure(
-                text=("Ready · Playwright + Google Chrome detected" if self._onlinefix_system_chrome
-                      else "Ready · Playwright Chromium detected"),
-                text_color="#34d399"
-            )
-            self.onlinefix_requirements_help.configure(
-                text="The downloader saves archives to your Windows Downloads folder."
-            )
+            self.onlinefix_requirements_panel.pack_forget()
             if self._onlinefix_process is None:
                 self.onlinefix_start_btn.configure(state="normal")
 
@@ -1662,6 +1908,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
                 finished = True
 
         if finished:
+            self._refresh_onlinefix_archives()
             self._onlinefix_process = None
             self.onlinefix_progress.stop()
             self.onlinefix_progress.configure(mode="determinate")
@@ -1687,7 +1934,11 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             self._append_onlinefix_log("The downloaded archive is no longer available.")
             return
 
-        confirmed = self._confirm_onlinefix_injection(path)
+        action = self.settings.get("onlinefix_download_action", "ask")
+        if action == "download":
+            self._append_onlinefix_log("Injection skipped. The archive is saved in Downloads.")
+            return
+        confirmed = self._confirm_onlinefix_injection(path, auto_inject_allowed=True)
         if confirmed:
             if not os.path.isfile(path):
                 self._append_onlinefix_log("The downloaded archive is no longer available.")
@@ -1698,7 +1949,9 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         else:
             self._append_onlinefix_log("Injection skipped. The archive is saved in Downloads.")
 
-    def _confirm_onlinefix_injection(self, path):
+    def _confirm_onlinefix_injection(self, path, auto_inject_allowed=False):
+        if auto_inject_allowed and self.settings.get("onlinefix_download_action") == "inject":
+            return True
         colors = self.active_theme_colors
         text_color = config.TEXT_COLORS.get(self.current_text_color, "#ffffff")
         confirmed = False
@@ -1719,6 +1972,10 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         def finish(accepted):
             nonlocal confirmed
             confirmed = accepted
+            if dont_ask_again.get():
+                self.settings["onlinefix_download_action"] = "inject" if accepted else "download"
+                self.onlinefix_download_action.set("Auto-inject" if accepted else "Download only")
+                self.save_config()
             dialog.destroy()
 
         dialog.protocol("WM_DELETE_WINDOW", lambda: finish(False))
@@ -1736,13 +1993,19 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
                      text_color=text_color, wraplength=330, justify="left").pack(anchor="w")
         ctk.CTkLabel(body, text="Apply the fix now, or keep the archive in Downloads.",
                      font=(FONT, 12), text_color=text_color, wraplength=330,
-                     justify="left").pack(anchor="w", pady=(6, 18))
+                     justify="left").pack(anchor="w", pady=(6, 12))
+        dont_ask_again = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            body, text="Remember this choice for future downloads", variable=dont_ask_again,
+            font=(FONT, 11), text_color=text_color, fg_color=colors["btn"],
+            hover_color=colors["btn_hover"], border_color=colors["accent"]
+        ).pack(anchor="w", pady=(0, 16))
         actions = ctk.CTkFrame(body, fg_color="transparent")
         actions.pack(fill="x")
         ctk.CTkButton(actions, text="Inject now", width=115, height=32, text_color=text_color,
                       fg_color=colors["btn"], hover_color=colors["btn_hover"],
                       command=lambda: finish(True)).pack(side="right")
-        cancel = ctk.CTkButton(actions, text="Not now", width=95, height=32, text_color=text_color,
+        cancel = ctk.CTkButton(actions, text="Keep downloaded", width=125, height=32, text_color=text_color,
                               fg_color="transparent", border_width=1, border_color=colors["accent"],
                               hover_color=colors["accent"], command=lambda: finish(False))
         cancel.pack(side="right", padx=(0, 8))
@@ -1759,8 +2022,113 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
         self.wait_window(dialog)
         return confirmed
 
+    def set_onlinefix_download_action(self, value):
+        self.settings["onlinefix_download_action"] = {
+            "Ask me": "ask", "Auto-inject": "inject", "Download only": "download"
+        }.get(value, "ask")
+        self.save_config()
+
+    def _downloads_directory(self):
+        return os.path.join(os.path.expanduser("~"), "Downloads")
+
+    def _refresh_onlinefix_archives(self):
+        for item in self.onlinefix_archive_tree.get_children():
+            self.onlinefix_archive_tree.delete(item)
+
+        downloads_path = self._downloads_directory()
+        archive_paths = []
+        if os.path.isdir(downloads_path):
+            try:
+                for name in os.listdir(downloads_path):
+                    path = os.path.join(downloads_path, name)
+                    if not os.path.isfile(path) or not name.lower().endswith(".rar"):
+                        continue
+                    if re.search(r"online[ _.-]?fix|(?:^|[\s_.-])fix(?:[\s_.-]|$)", name, re.IGNORECASE):
+                        archive_paths.append(path)
+            except OSError:
+                archive_paths = []
+
+        archive_paths.sort(key=lambda path: os.path.getmtime(path), reverse=True)
+        self.onlinefix_archive_count.configure(text=f"({len(archive_paths)})")
+        if len(archive_paths) > 4:
+            self.onlinefix_archive_controls.grid()
+        else:
+            self.onlinefix_archive_controls.grid_remove()
+        self._onlinefix_archive_paths = {}
+        for index, path in enumerate(archive_paths):
+            try:
+                size = os.path.getsize(path)
+                modified = time.strftime("%b %d, %Y", time.localtime(os.path.getmtime(path)))
+            except OSError:
+                size, modified = 0, "Unavailable"
+            item = f"archive_{index}"
+            self._onlinefix_archive_paths[item] = path
+            self.onlinefix_archive_tree.insert(
+                "", "end", iid=item,
+                values=(os.path.basename(path), self._format_archive_size(size), modified)
+            )
+
+    def _scroll_onlinefix_list_up(self):
+        self.onlinefix_archive_tree.yview_scroll(-4, "units")
+
+    def _scroll_onlinefix_list_down(self):
+        self.onlinefix_archive_tree.yview_scroll(4, "units")
+
+    def _selected_onlinefix_archive(self):
+        selection = self.onlinefix_archive_tree.selection()
+        if not selection:
+            return None
+        return self._onlinefix_archive_paths.get(selection[0])
+
+    def _inject_selected_onlinefix_archive(self):
+        path = self._selected_onlinefix_archive()
+        if path:
+            self._inject_onlinefix_archive(path)
+
+    def _delete_selected_onlinefix_archive(self):
+        path = self._selected_onlinefix_archive()
+        if path:
+            self._delete_onlinefix_archive(path)
+
+    def _format_archive_size(self, size):
+        value = float(size)
+        for unit in ("B", "KB", "MB", "GB"):
+            if value < 1024 or unit == "GB":
+                return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+            value /= 1024
+        return f"{value:.1f} GB"
+
+    def _inject_onlinefix_archive(self, path):
+        if not os.path.isfile(path):
+            self._refresh_onlinefix_archives()
+            self._append_onlinefix_log("The selected archive is no longer available.")
+            return
+        if not self._confirm_onlinefix_injection(path):
+            return
+        self._append_onlinefix_log("Starting Online Fix injection...")
+        self.navigate_to("Home")
+        self._start_file_import([path])
+
+    def _delete_onlinefix_archive(self, path):
+        downloads_path = os.path.realpath(self._downloads_directory())
+        archive_path = os.path.realpath(path)
+        try:
+            if os.path.commonpath((downloads_path, archive_path)) != downloads_path:
+                return
+        except ValueError:
+            return
+        if not messagebox.askyesno(
+            "Delete downloaded fix", f"Permanently delete this archive?\n\n{os.path.basename(path)}"
+        ):
+            return
+        try:
+            os.remove(archive_path)
+            self._refresh_onlinefix_archives()
+        except OSError as error:
+            messagebox.showerror("Delete failed", str(error), parent=self)
+
     def _open_downloads_folder(self):
-        downloads_path = os.path.join(os.path.expanduser("~"), "Downloads")
+        downloads_path = self._downloads_directory()
         try:
             os.startfile(downloads_path)
         except Exception as error:
@@ -1802,6 +2170,7 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             self.refresh_games()
         elif view_name == "onlinefix":
             self._refresh_onlinefix_requirements()
+            self._refresh_onlinefix_archives()
         elif view_name == "settings":
             self.refresh_steam_action_button()
 
@@ -2634,4 +3003,3 @@ class LuaUploader(ctk.CTk, TkinterDnD.DnDWrapper):
             self.trigger_status_message("Desktop shortcut created!", "Shortcut created")
         else:
             self.trigger_status_message("Failed to create shortcut.", "Error")
-

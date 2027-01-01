@@ -4,3 +4,4 @@ pillow
 pystray
 pypresence
 playwright
+truststore>=0.10.0

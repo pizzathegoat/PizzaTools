@@ -1,5 +1,6 @@
 import os
 import sys
+import ssl
 import threading
 import json
 import tempfile
@@ -23,9 +24,20 @@ def _parse_version(v: str) -> tuple:
         return (0,)
 
 
+def _update_ssl_context():
+    if sys.platform == "win32":
+        try:
+            import truststore
+        except ImportError:
+            pass
+        else:
+            return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    return ssl.create_default_context()
+
+
 def _fetch_remote_info(url: str, timeout: int = 6) -> dict:
     request = urllib.request.Request(url, headers={"User-Agent": "PizzaTools-Updater", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with urllib.request.urlopen(request, timeout=timeout, context=_update_ssl_context()) as response:
         info = json.load(response)
     if not isinstance(info, dict):
         raise ValueError("GitHub returned invalid update information.")
@@ -54,7 +66,7 @@ def _stream_download(url, dest_path, progress_cb, accept):
     request = urllib.request.Request(
         url, headers={"User-Agent": "PizzaTools-Updater", "Accept": accept},
     )
-    with urllib.request.urlopen(request, timeout=30) as resp:
+    with urllib.request.urlopen(request, timeout=30, context=_update_ssl_context()) as resp:
         total = int(resp.headers.get("Content-Length", 0))
         done  = 0
         chunk = 1024 * 64
